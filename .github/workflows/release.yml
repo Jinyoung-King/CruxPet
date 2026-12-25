@@ -15,9 +15,34 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: Set version from tag
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+      - name: Set version and validate build number
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUILD_NUMBER=$(grep -m1 "CURRENT_PROJECT_VERSION" CruxPet.xcodeproj/project.pbxproj | tr -dc '0-9')
+          if [ -z "$BUILD_NUMBER" ]; then
+            echo "ERROR: CURRENT_PROJECT_VERSION not found in project.pbxproj" >&2
+            exit 1
+          fi
+          CURRENT_APPCAST_BUILD=$(sed -n 's/.*<sparkle:version>\([0-9]*\)<\/sparkle:version>.*/\1/p' appcast.xml | head -1)
+          if [ -n "$CURRENT_APPCAST_BUILD" ] && [ "$BUILD_NUMBER" -le "$CURRENT_APPCAST_BUILD" ]; then
+            echo "ERROR: Build number ($BUILD_NUMBER) must be greater than current appcast build ($CURRENT_APPCAST_BUILD)" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Releasing v${VERSION} (build ${BUILD_NUMBER})"
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -scheme CruxPet \
+            -destination "platform=macOS" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Clean SPM cache
         run: rm -rf ~/Library/Caches/org.swift.swiftpm/artifacts
@@ -32,7 +57,7 @@ jobs:
             CODE_SIGNING_REQUIRED=YES \
             CODE_SIGNING_ALLOWED=YES \
             OTHER_CODE_SIGN_FLAGS="--timestamp=none" \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CURRENT_PROJECT_VERSION=${{ env.BUILD_NUMBER }} \
             MARKETING_VERSION=${{ env.VERSION }}
 
       - name: Export App
@@ -41,7 +66,7 @@ jobs:
 
       - name: Create DMG
         run: |
-          mkdir /tmp/dmg-contents
+          mkdir -p /tmp/dmg-contents
           cp -R /tmp/CruxPet.app /tmp/dmg-contents/
           ln -s /Applications /tmp/dmg-contents/Applications
           hdiutil create \
@@ -64,8 +89,14 @@ jobs:
           fi
           SPARKLE_RAW=$(echo "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" /tmp/CruxPet-${{ env.VERSION }}.dmg --ed-key-file -)
           SPARKLE_SIGNATURE=$(echo "$SPARKLE_RAW" | sed 's/.*edSignature="\([^"]*\)".*/\1/')
-          echo "SPARKLE_SIGNATURE=$SPARKLE_SIGNATURE" >> $GITHUB_ENV
-          echo "DMG_LENGTH=$(stat -f%z /tmp/CruxPet-${{ env.VERSION }}.dmg)" >> $GITHUB_ENV
+          echo "SPARKLE_SIGNATURE=$SPARKLE_SIGNATURE" >> "$GITHUB_ENV"
+          echo "DMG_LENGTH=$(stat -f%z /tmp/CruxPet-${{ env.VERSION }}.dmg)" >> "$GITHUB_ENV"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: /tmp/CruxPet-${{ env.VERSION }}.dmg
+          generate_release_notes: true
 
       - name: Update appcast.xml
         run: |
@@ -78,7 +109,7 @@ jobs:
               <item>
                 <title>Version ${{ env.VERSION }}</title>
                 <pubDate>${PUBDATE}</pubDate>
-                <sparkle:version>${{ github.run_number }}</sparkle:version>
+                <sparkle:version>${{ env.BUILD_NUMBER }}</sparkle:version>
                 <sparkle:shortVersionString>${{ env.VERSION }}</sparkle:shortVersionString>
                 <enclosure
                   url="https://github.com/Jinyoung-King/CruxPet/releases/download/${{ github.ref_name }}/CruxPet-${{ env.VERSION }}.dmg"
@@ -98,9 +129,3 @@ jobs:
           git add appcast.xml
           git commit -m "chore: update appcast for ${{ github.ref_name }}"
           git push origin HEAD:main
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: /tmp/CruxPet-${{ env.VERSION }}.dmg
-          generate_release_notes: true
