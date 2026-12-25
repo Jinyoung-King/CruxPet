@@ -163,6 +163,15 @@ final class PomodoroTimerTests: XCTestCase {
         XCTAssertEqual(timer.sessionCount, 0)
     }
 
+    func testSetDurationPreservesSessionCount() {
+        let timer = PomodoroTimer()
+        timer.completeForTesting()
+        timer.setDuration(15)
+        XCTAssertEqual(timer.sessionCount, 1)
+        XCTAssertEqual(timer.timeRemaining, 15 * 60)
+        XCTAssertEqual(timer.state, .idle)
+    }
+
     func testBreakCompleteCallbackCanBeSet() {
         let timer = PomodoroTimer()
         timer.breakComplete = {}

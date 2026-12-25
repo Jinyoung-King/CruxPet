@@ -95,37 +95,39 @@ struct CustomizeView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
 
-                    Divider().padding(.horizontal, 14)
+                    if draft.petType == .slime {
+                        Divider().padding(.horizontal, 14)
 
-                    // 색상
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("색상").font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Toggle("레벨 색", isOn: Binding(
-                                get: { !draft.useCustomColor },
-                                set: { draft.useCustomColor = !$0 }
-                            ))
-                            .toggleStyle(.checkbox)
-                            .font(.caption2)
-                        }
-                        HStack(spacing: 8) {
-                            ForEach(PetCustomization.presetColors, id: \.self) { hex in
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 24, height: 24)
-                                    .overlay(Circle().stroke(Color.white, lineWidth: draft.customColorHex == hex && draft.useCustomColor ? 2.5 : 0))
-                                    .overlay(Circle().stroke(Color.primary.opacity(0.1), lineWidth: 1))
-                                    .opacity(draft.useCustomColor ? 1.0 : 0.35)
-                                    .onTapGesture {
-                                        draft.customColorHex = hex
-                                        draft.useCustomColor = true
-                                    }
+                        // 색상
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("색상").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Toggle("레벨 색", isOn: Binding(
+                                    get: { !draft.useCustomColor },
+                                    set: { draft.useCustomColor = !$0 }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .font(.caption2)
+                            }
+                            HStack(spacing: 8) {
+                                ForEach(PetCustomization.presetColors, id: \.self) { hex in
+                                    Circle()
+                                        .fill(Color(hex: hex))
+                                        .frame(width: 24, height: 24)
+                                        .overlay(Circle().stroke(Color.white, lineWidth: draft.customColorHex == hex && draft.useCustomColor ? 2.5 : 0))
+                                        .overlay(Circle().stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                                        .opacity(draft.useCustomColor ? 1.0 : 0.35)
+                                        .onTapGesture {
+                                            draft.customColorHex = hex
+                                            draft.useCustomColor = true
+                                        }
+                                }
                             }
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
 
                     Divider().padding(.horizontal, 14)
 
@@ -187,6 +189,6 @@ struct CustomizeView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .frame(width: 220)
+        .frame(width: 280)
     }
 }

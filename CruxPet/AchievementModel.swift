@@ -22,7 +22,6 @@ struct Achievement: Identifiable {
     let type: AchievementType
     let sfSymbol: String
     let title: String
-    let unlocksItemId: String? = nil
 }
 
 @Observable

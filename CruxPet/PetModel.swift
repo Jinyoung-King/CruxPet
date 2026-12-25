@@ -47,10 +47,16 @@ class PetModel {
     private(set) var hasNightOwlCommit: Bool = false
     private(set) var goalBonusAwardedToday: Bool = false
     var pendingStreakMilestone: Int = 0
+    var onDayRollover: ((_ dateString: String, _ commits: Int, _ pomodoros: Int) -> Void)?
     private(set) var emotion: EmotionState = .normal
     var isIdleSleeping: Bool { emotion == .sleepy }
     private var lastActivityDate: Date = .distantPast
     private var emotionTimer: Timer?
+    private var criticalTask: Task<Void, Never>?
+    private var levelUpTask: Task<Void, Never>?
+    private var pomoCompleteTask: Task<Void, Never>?
+    private var jumpTask: Task<Void, Never>?
+    private var emotionTask: Task<Void, Never>?
 
     var level: Int { PetModel.levelForExp(totalExp) }
     var expInCurrentLevel: Double { totalExp - PetModel.totalExpAtLevelStart(level) }
@@ -61,6 +67,12 @@ class PetModel {
     private var passiveTimer: Timer?
     private static let passiveExpPerMinute: Double = 1.0
     private static let passiveMaxCatchupMinutes: Double = 8 * 60  // 최대 8시간치 보정
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
 
     init() {
         totalExp = UserDefaults.standard.double(forKey: "cruxpet.totalExp")
@@ -83,19 +95,17 @@ class PetModel {
 
     @MainActor func gainPassiveExp() {
         let gained = Int(PetModel.passiveExpPerMinute.rounded())
-        totalExp += Double(gained)
+        addExp(Double(gained))
         persist()
     }
 
     @MainActor func gainCommitExp() {
-        let prevLevel = level
         let (gained, isCrit) = PetModel.computeGain(base: 15, level: level)
-        totalExp += (Double(gained) * streakMultiplier).rounded()
         todayCommitCount += 1
         totalCommitCount += 1
         if PetModel.isNightOwlHour(Date()) { hasNightOwlCommit = true }
         if isCrit { triggerCritical() }
-        if level > prevLevel { triggerLevelUp(level) }
+        addExp((Double(gained) * streakMultiplier).rounded())
         updateStreak()
         triggerExcitement()
         triggerJump()
@@ -103,13 +113,11 @@ class PetModel {
     }
 
     @MainActor func gainPomodoroExp() {
-        let prevLevel = level
         let (gained, isCrit) = PetModel.computeGain(base: 50, level: level)
-        totalExp += (Double(gained) * streakMultiplier).rounded()
         todayPomodoroCount += 1
         totalPomodoroCount += 1
         if isCrit { triggerCritical() }
-        if level > prevLevel { triggerLevelUp(level) }
+        addExp((Double(gained) * streakMultiplier).rounded())
         updateStreak()
         triggerExcitement()
         triggerPomoComplete()
@@ -117,29 +125,29 @@ class PetModel {
     }
 
     @MainActor func gainQuestExp(_ exp: Int) {
-        let prevLevel = level
-        totalExp += Double(exp)
-        if level > prevLevel { triggerLevelUp(level) }
+        addExp(Double(exp))
         persist()
     }
 
     @MainActor func gainTreatExp() {
-        totalExp += 10
+        addExp(10)
         persist()
     }
 
     @MainActor func awardGoalBonus() {
         guard !goalBonusAwardedToday else { return }
-        totalExp += 50
         goalBonusAwardedToday = true
+        addExp(50)
         persist()
         setTemporaryEmotion(.excited, duration: 5)
     }
 
     func setTemporaryEmotion(_ newEmotion: EmotionState, duration: Double) {
         emotion = newEmotion
-        Task { @MainActor [weak self] in
+        emotionTask?.cancel()
+        emotionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
             self?.updateEmotion()
         }
     }
@@ -231,6 +239,12 @@ class PetModel {
 
     // MARK: - Private
 
+    @MainActor private func addExp(_ amount: Double) {
+        let prevLevel = level
+        totalExp += amount
+        if level > prevLevel { triggerLevelUp(level) }
+    }
+
     private func awardPassiveCatchupExp() {
         let lastTimestamp = UserDefaults.standard.double(forKey: "cruxpet.lastPassiveTime")
         let now = Date().timeIntervalSince1970
@@ -239,7 +253,9 @@ class PetModel {
         let elapsedMinutes = min((now - lastTimestamp) / 60, PetModel.passiveMaxCatchupMinutes)
         guard elapsedMinutes >= 1 else { return }
         let gained = Int((elapsedMinutes * PetModel.passiveExpPerMinute).rounded())
+        let prevLevel = level
         totalExp += Double(gained)
+        if level > prevLevel { triggerLevelUp(level) }
         persist()
     }
 
@@ -255,8 +271,10 @@ class PetModel {
 
     private func triggerCritical() {
         showCritical = true
-        Task { @MainActor [weak self] in
+        criticalTask?.cancel()
+        criticalTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.8))
+            guard !Task.isCancelled else { return }
             self?.showCritical = false
         }
     }
@@ -266,28 +284,34 @@ class PetModel {
         showLevelUp = true
         let content = UNMutableNotificationContent()
         content.title = "레벨 업! 🎉 Lv.\(newLevel)"
-        content.body = "슬라임이 성장했어요!"
+        content.body = "펫이 한 단계 더 성장했어요!"
         content.sound = .default
         let req = UNNotificationRequest(identifier: "levelup-\(newLevel)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
-        Task { @MainActor [weak self] in
+        levelUpTask?.cancel()
+        levelUpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             self?.showLevelUp = false
         }
     }
 
     private func triggerPomoComplete() {
         showPomoComplete = true
-        Task { @MainActor [weak self] in
+        pomoCompleteTask?.cancel()
+        pomoCompleteTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.7))
+            guard !Task.isCancelled else { return }
             self?.showPomoComplete = false
         }
     }
 
     private func triggerJump() {
         showJump = true
-        Task { @MainActor [weak self] in
+        jumpTask?.cancel()
+        jumpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
             self?.showJump = false
         }
     }
@@ -295,9 +319,10 @@ class PetModel {
     private func triggerExcitement() {
         lastActivityDate = Date()
         emotion = .excited
-        Task { @MainActor [weak self] in
+        emotionTask?.cancel()
+        emotionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard let self, self.emotion == .excited else { return }
+            guard !Task.isCancelled, let self, self.emotion == .excited else { return }
             self.emotion = .happy
         }
     }
@@ -315,13 +340,13 @@ class PetModel {
     }
 
     private func updateStreak() {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        let today = fmt.string(from: Date())
+        let now = Date()
+        let today = Self.dayFormatter.string(from: now)
         let lastDate = UserDefaults.standard.string(forKey: "cruxpet.streakDate") ?? ""
         guard lastDate != today else { return }
 
-        let yesterday = fmt.string(from: Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        guard let yesterdayDate = Calendar.current.date(byAdding: .day, value: -1, to: now) else { return }
+        let yesterday = Self.dayFormatter.string(from: yesterdayDate)
         streakDays = (lastDate == yesterday) ? streakDays + 1 : 1
         UserDefaults.standard.set(today, forKey: "cruxpet.streakDate")
 
@@ -351,15 +376,16 @@ class PetModel {
     }
 
     private func resetDailyCountsIfNeeded() {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let today = Substring(formatter.string(from: Date()))
+        let today = Self.dayFormatter.string(from: Date())
         let stored = UserDefaults.standard.string(forKey: "cruxpet.todayDate") ?? ""
         if stored != today {
+            if !stored.isEmpty && stored < today {
+                onDayRollover?(stored, todayCommitCount, todayPomodoroCount)
+            }
             todayCommitCount = 0
             todayPomodoroCount = 0
             goalBonusAwardedToday = false
-            UserDefaults.standard.set(String(today), forKey: "cruxpet.todayDate")
+            UserDefaults.standard.set(today, forKey: "cruxpet.todayDate")
             persist()
         }
     }

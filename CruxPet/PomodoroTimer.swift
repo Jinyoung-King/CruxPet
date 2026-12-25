@@ -16,8 +16,9 @@ class PomodoroTimer {
     let longBreakDuration: TimeInterval = 15 * 60
 
     var displayTime: String {
-        let m = Int(timeRemaining) / 60
-        let s = Int(timeRemaining) % 60
+        let totalSeconds = max(0, Int(ceil(timeRemaining)))
+        let m = totalSeconds / 60
+        let s = totalSeconds % 60
         return String(format: "%02d:%02d", m, s)
     }
 
@@ -25,16 +26,22 @@ class PomodoroTimer {
     var breakComplete: (() -> Void)?
 
     private var timer: Timer?
+    private var endDate: Date?
 
     func start() {
         guard state == .idle else { return }
         state = .running
+        endDate = Date().addingTimeInterval(timeRemaining)
         scheduleFocusTimer()
     }
 
     func pause() {
         guard state == .running else { return }
+        if let endDate {
+            timeRemaining = max(0, endDate.timeIntervalSinceNow)
+        }
         state = .paused
+        endDate = nil
         timer?.invalidate()
         timer = nil
     }
@@ -42,12 +49,14 @@ class PomodoroTimer {
     func resume() {
         guard state == .paused else { return }
         state = .running
+        endDate = Date().addingTimeInterval(timeRemaining)
         scheduleFocusTimer()
     }
 
     func reset() {
         timer?.invalidate()
         timer = nil
+        endDate = nil
         state = .idle
         timeRemaining = duration
         sessionCount = 0
@@ -55,7 +64,11 @@ class PomodoroTimer {
 
     func setDuration(_ minutes: Int) {
         duration = TimeInterval(minutes * 60)
-        reset()
+        timer?.invalidate()
+        timer = nil
+        endDate = nil
+        state = .idle
+        timeRemaining = duration
     }
 
     func startBreak() {
@@ -67,6 +80,7 @@ class PomodoroTimer {
             timeRemaining = shortBreakDuration
             state = .shortBreak
         }
+        endDate = Date().addingTimeInterval(timeRemaining)
         scheduleBreakTimer()
     }
 
@@ -74,6 +88,7 @@ class PomodoroTimer {
         guard state == .shortBreak || state == .longBreak else { return }
         timer?.invalidate()
         timer = nil
+        endDate = nil
         state = .idle
         timeRemaining = duration
     }
@@ -83,6 +98,7 @@ class PomodoroTimer {
     func completeForTesting() {
         timer?.invalidate()
         timer = nil
+        endDate = nil
         sessionCount += 1
         state = .completed
         onComplete?()
@@ -91,13 +107,17 @@ class PomodoroTimer {
 
     @MainActor
     private func scheduleFocusTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.timeRemaining > 0 {
-                self.timeRemaining -= 1
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, let endDate = self.endDate else { return }
+            let remaining = endDate.timeIntervalSinceNow
+            if remaining > 0 {
+                self.timeRemaining = remaining
             } else {
                 self.timer?.invalidate()
                 self.timer = nil
+                self.endDate = nil
+                self.timeRemaining = 0
                 self.sessionCount += 1
                 self.state = .completed
                 self.onComplete?()
@@ -107,13 +127,16 @@ class PomodoroTimer {
 
     @MainActor
     private func scheduleBreakTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.timeRemaining > 0 {
-                self.timeRemaining -= 1
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, let endDate = self.endDate else { return }
+            let remaining = endDate.timeIntervalSinceNow
+            if remaining > 0 {
+                self.timeRemaining = remaining
             } else {
                 self.timer?.invalidate()
                 self.timer = nil
+                self.endDate = nil
                 self.state = .idle
                 self.timeRemaining = self.duration
                 self.breakComplete?()

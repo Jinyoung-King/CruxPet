@@ -13,7 +13,6 @@ class EventWatcher {
     private let eventsURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".cruxpet/events.json")
     var onCommit: (() -> Void)?
-    var onPomodoro: (() -> Void)?
     var pendingCommit = false
 
     func start() {
@@ -37,13 +36,21 @@ class EventWatcher {
     }
 
     func appendPomodoro() {
-        let entry = "{\"type\":\"pomodoro\",\"timestamp\":\(Date().timeIntervalSince1970)}\n"
-        if let data = entry.data(using: .utf8) {
-            if let handle = try? FileHandle(forWritingTo: eventsURL) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                handle.closeFile()
+        createEventsFileIfNeeded()
+        let timestamp = Int(Date().timeIntervalSince1970)
+        let needsNewline: Bool = {
+            guard let existing = try? Data(contentsOf: eventsURL), let last = existing.last else {
+                return false
             }
+            return last != 0x0A
+        }()
+        let prefix = needsNewline ? "\n" : ""
+        let entry = "\(prefix){\"type\":\"pomodoro\",\"timestamp\":\(timestamp)}\n"
+        if let data = entry.data(using: .utf8),
+           let handle = try? FileHandle(forWritingTo: eventsURL) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
         }
     }
 
@@ -60,14 +67,27 @@ class EventWatcher {
             }
     }
 
-    nonisolated static func filterNew(events: [PetEvent], after lastProcessed: Double) -> [PetEvent] {
-        events.filter { $0.timestamp > lastProcessed }
+    nonisolated static func filterNew(
+        events: [PetEvent],
+        after lastProcessed: Double,
+        seenAtLastTimestamp: Int = 0
+    ) -> [PetEvent] {
+        var seen = 0
+        return events.filter { event in
+            if event.timestamp > lastProcessed { return true }
+            if event.timestamp == lastProcessed {
+                seen += 1
+                return seen > seenAtLastTimestamp
+            }
+            return false
+        }
     }
 
     nonisolated static func activityDays(from content: String, last n: Int, relativeTo date: Date = Date()) -> Set<String> {
         let calendar = Calendar.current
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.timeZone = calendar.timeZone
 
         var validDays = Set<String>()
@@ -93,29 +113,39 @@ class EventWatcher {
 
     private func poll() {
         guard let content = try? String(contentsOf: eventsURL, encoding: .utf8) else { return }
+        let allEvents = EventWatcher.parseLines(content)
         let lastProcessed = UserDefaults.standard.double(forKey: "cruxpet.lastProcessed")
+        let seenAtLast: Int
+        if UserDefaults.standard.object(forKey: "cruxpet.lastProcessedCount") == nil && lastProcessed > 0 {
+            let initialCount = allEvents.filter { $0.timestamp == lastProcessed }.count
+            UserDefaults.standard.set(initialCount, forKey: "cruxpet.lastProcessedCount")
+            seenAtLast = initialCount
+        } else {
+            seenAtLast = UserDefaults.standard.integer(forKey: "cruxpet.lastProcessedCount")
+        }
         let newEvents = EventWatcher.filterNew(
-            events: EventWatcher.parseLines(content),
-            after: lastProcessed
+            events: allEvents,
+            after: lastProcessed,
+            seenAtLastTimestamp: seenAtLast
         )
         guard !newEvents.isEmpty else { return }
 
-        let maxTs = newEvents.map(\.timestamp).max() ?? lastProcessed
+        let maxTs = max(lastProcessed, allEvents.map(\.timestamp).max() ?? lastProcessed)
+        let countAtMax = allEvents.filter { $0.timestamp == maxTs }.count
         UserDefaults.standard.set(maxTs, forKey: "cruxpet.lastProcessed")
+        UserDefaults.standard.set(countAtMax, forKey: "cruxpet.lastProcessedCount")
 
-        for event in newEvents {
-            switch event.type {
-            case "commit":   pendingCommit = true; sendCommitNotification(); onCommit?()
-            case "pomodoro": onPomodoro?()
-            default: break
-            }
+        for event in newEvents where event.type == "commit" {
+            pendingCommit = true
+            sendCommitNotification()
+            onCommit?()
         }
-        trimEventsFile(content: content)
+        trimEventsFile(snapshot: content)
     }
 
-    private func trimEventsFile(content: String) {
+    private func trimEventsFile(snapshot: String) {
         let cutoff = Date().timeIntervalSince1970 - 30 * 24 * 3600
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
+        let lines = snapshot.split(separator: "\n", omittingEmptySubsequences: true)
         let kept = lines.filter { line -> Bool in
             guard let data = line.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -123,8 +153,11 @@ class EventWatcher {
             return ts >= cutoff
         }
         guard kept.count < lines.count else { return }
-        try? (kept.map(String.init).joined(separator: "\n") + "\n")
-            .write(to: eventsURL, atomically: true, encoding: .utf8)
+        // 폴링 중 새 이벤트가 추가됐으면 덮어쓰지 않고 다음 주기에 정리
+        guard let current = try? String(contentsOf: eventsURL, encoding: .utf8),
+              current == snapshot else { return }
+        let output = kept.isEmpty ? "" : kept.map(String.init).joined(separator: "\n") + "\n"
+        try? output.write(to: eventsURL, atomically: true, encoding: .utf8)
     }
 
     private func sendCommitNotification() {

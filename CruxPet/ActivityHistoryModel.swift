@@ -20,6 +20,7 @@ class ActivityHistoryModel {
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
         return f
     }()
 
@@ -30,10 +31,11 @@ class ActivityHistoryModel {
 
     // 지난 7일 데이터 반환 (오늘은 인자로 받은 실시간 값 사용)
     func last7Days(todayCommits: Int, todayPomodoros: Int) -> [DailyActivity] {
-        let today = Self.dateString(from: Date())
+        let now = Date()
+        let today = Self.dateString(from: now)
         let calendar = Calendar.current
-        return (0..<7).reversed().map { offset -> DailyActivity in
-            let date = calendar.date(byAdding: .day, value: -offset, to: Date())!
+        return (0..<7).reversed().compactMap { offset -> DailyActivity? in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: now) else { return nil }
             let ds = Self.dateString(from: date)
             if ds == today {
                 return DailyActivity(dateString: ds, commits: todayCommits, pomodoros: todayPomodoros)

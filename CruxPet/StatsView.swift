@@ -13,10 +13,10 @@ struct StatsView: View {
     }
 
     private struct BarEntry: Identifiable {
-        let id = UUID()
         let dayLabel: String
         let value: Int
         let series: String
+        var id: String { "\(dayLabel)-\(series)" }
     }
 
     private var barData: [BarEntry] {
@@ -80,7 +80,7 @@ struct StatsView: View {
                 HStack(spacing: 4) {
                     summaryCell("flame.fill", "\(pet.streakDays)", "연속")
                     summaryCell("bolt.fill", "\(weekCommits)",   "커밋/주")
-                    summaryCell("timer", "\(weekPomodoros)", "뽀모/주")
+                    summaryCell("timer", "\(weekPomodoros)", "포모/주")
                 }
             }
         }

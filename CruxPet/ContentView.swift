@@ -192,17 +192,17 @@ struct ContentView: View {
     @Environment(EventWatcher.self) private var watcher
     @Environment(PetInteractionModel.self) private var interaction
     @Environment(ActivityHistoryModel.self) private var history
+    @Environment(QuestModel.self) private var questsModel
+    @Environment(AchievementModel.self) private var achievementModel
+    @Environment(CompanionModel.self) private var companionModel
     @State private var customization = PetCustomization.load()
     @State private var showCustomize = false
     @State private var selectedTab = 0
     @State private var toast: ToastData? = nil
-    @State private var questsModel = QuestModel()
     @State private var isQuestExpanded = false
     @State private var isStatsExpanded = false
-    @State private var achievementModel = AchievementModel()
     @State private var showAchievements = false
     @State private var activityDays: Set<String> = []
-    @State private var companionModel = CompanionModel()
     @State private var showSharePreview = false
 
     var body: some View {
@@ -268,6 +268,8 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        .help("공유 카드 미리보기")
+                        .accessibilityLabel("공유 카드 미리보기")
                         Button {
                             showCustomize = true
                         } label: {
@@ -277,6 +279,8 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        .help("설정 및 커스터마이징")
+                        .accessibilityLabel("설정 및 커스터마이징")
                         Button {
                             confirmQuit()
                         } label: {
@@ -286,6 +290,8 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        .help("CruxPet 종료")
+                        .accessibilityLabel("CruxPet 종료")
                     }
                     .padding(.vertical, 2)
                     if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -298,7 +304,7 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(width: 280, height: showCustomize ? nil : 400)
+        .frame(width: 280, height: (showCustomize || showSharePreview) ? nil : 400)
         .background(.ultraThinMaterial)
         .animation(.easeInOut(duration: 0.15), value: showCustomize)
         .animation(.easeInOut(duration: 0.15), value: showSharePreview)
@@ -326,7 +332,7 @@ struct ContentView: View {
             guard newLevel > 0 else { return }
             pet.pendingLevelUp = 0
             showToast(ToastData(icon: "party.popper", title: "레벨 업! Lv.\(newLevel)",
-                                subtitle: "슬라임이 성장했어요"))
+                                subtitle: "펫이 성장했어요"))
             checkAchievements()
         }
         .onChange(of: pet.pendingStreakMilestone) { _, milestone in
@@ -443,7 +449,7 @@ struct ContentView: View {
                         .id(pet.level)
                         .transition(.opacity)
                 }
-                if pet.isIdleSleeping {
+                if pet.isIdleSleeping && customization.petType != .slime {
                     ZzzOverlayView()
                         .id(pet.isIdleSleeping)
                         .transition(.opacity)
@@ -886,22 +892,26 @@ struct ContentView: View {
         let calendar = Calendar.current
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.timeZone = calendar.timeZone
-        return (0..<7).reversed().map { i in
-            fmt.string(from: calendar.date(byAdding: .day, value: -i, to: Date())!)
+        let now = Date()
+        return (0..<7).reversed().compactMap { i in
+            calendar.date(byAdding: .day, value: -i, to: now).map { fmt.string(from: $0) }
         }
     }
 
     private func weekdayLabel(for dateStr: String) -> String {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         guard let date = fmt.date(from: dateStr) else { return "" }
         let labels = ["일", "월", "화", "수", "목", "금", "토"]
         return labels[Calendar.current.component(.weekday, from: date) - 1]
     }
 
     private func setupWatcher() {
-        if pomodoro.state == .idle {
+        let desiredDuration = TimeInterval(customization.pomodoroMinutes * 60)
+        if pomodoro.state == .idle && pomodoro.duration != desiredDuration {
             pomodoro.setDuration(customization.pomodoroMinutes)
         }
         questsModel.refreshIfNeeded()
@@ -927,7 +937,7 @@ struct ContentView: View {
     private func confirmQuit() {
         let alert = NSAlert()
         alert.messageText = "CruxPet 종료"
-        alert.informativeText = "슬라임이 잠들어요. 정말 종료할까요?"
+        alert.informativeText = "펫이 잠들어요. 정말 종료할까요?"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "종료")
@@ -1077,4 +1087,7 @@ private struct ParticleOverlayView: View {
         .environment(EventWatcher())
         .environment(PetInteractionModel())
         .environment(ActivityHistoryModel())
+        .environment(QuestModel())
+        .environment(AchievementModel())
+        .environment(CompanionModel())
 }

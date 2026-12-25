@@ -97,7 +97,6 @@ struct CruxPetApp: App {
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         if !UserDefaults.standard.bool(forKey: "cruxpet.hookInstalled") {
             CruxPetApp.installGitHook()
-            UserDefaults.standard.set(true, forKey: "cruxpet.hookInstalled")
         }
     }
     @State private var history = ActivityHistoryModel()  // pet보다 먼저 — 어제 데이터 캡처 타이밍 보장
@@ -105,6 +104,10 @@ struct CruxPetApp: App {
     @State private var pomodoro = PomodoroTimer()
     @State private var watcher = EventWatcher()
     @State private var interaction = PetInteractionModel()
+    @State private var quests = QuestModel()
+    @State private var achievements = AchievementModel()
+    @State private var companions = CompanionModel()
+    @State private var servicesStarted = false
 
     var body: some Scene {
         MenuBarExtra {
@@ -115,6 +118,9 @@ struct CruxPetApp: App {
                 .environment(watcher)
                 .environment(interaction)
                 .environment(history)
+                .environment(quests)
+                .environment(achievements)
+                .environment(companions)
                 .environment(\.checkForUpdates, { updater.checkForUpdates() })
         } label: {
             Group {
@@ -140,10 +146,18 @@ struct CruxPetApp: App {
     }
 
     private func startServices() {
+        guard !servicesStarted else { return }
+        servicesStarted = true
+
+        pet.onDayRollover = { dateString, commits, pomodoros in
+            history.record(commits: commits, pomodoros: pomodoros, for: dateString)
+            quests.refreshIfNeeded()
+        }
         watcher.onCommit = {
             pet.gainCommitExp()
             Self.cancelStreakReminder()
             self.checkGoalCompletion()
+            self.settleProgress()
         }
         pomodoro.onComplete = {
             watcher.appendPomodoro()
@@ -151,14 +165,30 @@ struct CruxPetApp: App {
             sendPomodoroNotification()
             Self.cancelStreakReminder()
             self.checkGoalCompletion()
+            self.settleProgress()
         }
         pomodoro.breakComplete = {
             sendBreakCompleteNotification()
         }
+        quests.refreshIfNeeded()
+        settleProgress()
         watcher.start()
         updaterController.updater.checkForUpdatesInBackground()
         rightClickHandler.install()
         scheduleStreakReminderIfNeeded()
+    }
+
+    private func settleProgress() {
+        quests.refreshIfNeeded()
+        quests.claimCompleted(pet: pet)
+        achievements.claimCompleted(pet: pet)
+        companions.checkUnlocks(
+            level: pet.level,
+            streakDays: pet.streakDays,
+            claimedAchievementCount: achievements.claimedCount,
+            hasNightOwlCommit: pet.hasNightOwlCommit,
+            totalPomodoroCount: pet.totalPomodoroCount
+        )
     }
 
     private func sendBreakCompleteNotification() {
@@ -172,7 +202,7 @@ struct CruxPetApp: App {
     private func sendPomodoroNotification() {
         let content = UNMutableNotificationContent()
         content.title = "포모도로 완료! 🍅"
-        content.body = "EXP 획득! 슬라임이 기뻐해요."
+        content.body = "EXP 획득! 펫이 기뻐해요."
         content.sound = .default
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
@@ -211,7 +241,15 @@ struct CruxPetApp: App {
     private static func installGitHook() {
         let script = #"""
             set -e
-            HOOKS_DIR="$HOME/.config/git/hooks"
+            EXISTING_HOOKS_DIR="$(git config --global --get core.hooksPath 2>/dev/null || true)"
+            if [ -n "$EXISTING_HOOKS_DIR" ]; then
+                HOOKS_DIR="$EXISTING_HOOKS_DIR"
+            else
+                HOOKS_DIR="$HOME/.config/git/hooks"
+            fi
+            case "$HOOKS_DIR" in
+                "~"|"~/"*) HOOKS_DIR="$HOME${HOOKS_DIR#\~}" ;;
+            esac
             HOOK_FILE="$HOOKS_DIR/post-commit"
             HOOK_LINE='echo "{\"type\":\"commit\",\"timestamp\":$(date +%s)}" >> "$HOME/.cruxpet/events.json"'
             mkdir -p "$HOOKS_DIR" "$HOME/.cruxpet"
@@ -222,12 +260,23 @@ struct CruxPetApp: App {
                 printf '\n# CruxPet\n%s\n' "$HOOK_LINE" >> "$HOOK_FILE"
             fi
             chmod +x "$HOOK_FILE"
-            git config --global core.hooksPath "$HOOKS_DIR"
+            if [ -z "$EXISTING_HOOKS_DIR" ]; then
+                git config --global core.hooksPath "$HOOKS_DIR"
+            fi
         """#
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script]
-        try? process.run()
-        process.waitUntilExit()
+        DispatchQueue.global(qos: .utility).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", script]
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 {
+                    UserDefaults.standard.set(true, forKey: "cruxpet.hookInstalled")
+                }
+            } catch {
+                // 다음 실행 시 재시도하도록 flag를 저장하지 않음
+            }
+        }
     }
 }

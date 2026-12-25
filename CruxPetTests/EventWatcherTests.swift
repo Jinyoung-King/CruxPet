@@ -56,6 +56,17 @@ final class EventWatcherTests: XCTestCase {
         XCTAssertEqual(fresh[0].timestamp, 200)
     }
 
+    func testFilterSameSecondEventsUsingSeenCount() {
+        let lines = """
+        {"type":"commit","timestamp":200}
+        {"type":"commit","timestamp":200}
+        """
+        let all = EventWatcher.parseLines(lines)
+        let fresh = EventWatcher.filterNew(events: all, after: 200, seenAtLastTimestamp: 1)
+        XCTAssertEqual(fresh.count, 1)
+        XCTAssertEqual(fresh[0].timestamp, 200)
+    }
+
     // MARK: - activityDays
 
     func testActivityDays_emptyContent() {

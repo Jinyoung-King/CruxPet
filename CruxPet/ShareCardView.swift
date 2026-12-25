@@ -38,11 +38,11 @@ struct ShareCardView: View {
     private var activityMessage: String {
         let score = pet.todayCommitCount + pet.todayPomodoroCount * 2
         switch score {
-        case 0:      return "오늘은 좀 쉬어도 괜찮아 😴"
-        case 1...3:  return "슬슬 달리는 중 🚶"
-        case 4...8:  return "오늘도 열일 중! 🔥"
-        case 9...15: return "완전 집중 모드 돌입 ⚡️"
-        default:     return "오늘 너무한 거 아니야?! 💥"
+        case 0:      return "오늘은 좀 쉬어도 괜찮아요 😴"
+        case 1...3:  return "슬슬 달리는 중이에요 🚶"
+        case 4...8:  return "오늘도 열일 중이에요! 🔥"
+        case 9...15: return "완전 집중 모드 돌입했어요 ⚡️"
+        default:     return "오늘 집중력 대단해요! 💥"
         }
     }
 
